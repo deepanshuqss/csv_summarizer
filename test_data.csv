@@ -1,0 +1,26 @@
+Name,Age,Department,Salary,City,Status
+John Doe,28,Engineering,75000,New York,Active
+Jane Smith,34,Marketing,68000,San Francisco,Active
+Mike Johnson,42,Engineering,95000,Austin,Active
+Emily Davis,29,Sales,62000,Chicago,Active
+Chris Wilson,31,Engineering,82000,Seattle,Active
+Sarah Brown,45,Marketing,71000,Boston,Active
+John Doe,28,Engineering,75000,New York,Active
+David Lee,38,Sales,58000,Denver,Active
+Lisa Anderson,26,Engineering,69000,New York,Active
+Tom Martinez,33,Marketing,73000,Los Angeles,Active
+Amy Taylor,40,Sales,65000,Miami,Active
+Bob Smith,35,Engineering,,San Diego,Active
+Carol White,29,Sales,61000,,Active
+John Doe,28,Engineering,75000,New York,Active
+Frank Brown,fifty,Marketing,70000,Portland,Active
+Grace Lee,32,Engineering,78000,New York,Active
+Henry Davis,44,Sales,64000,Chicago,Inactive
+Ivy Wilson,27,Engineering,72000,Seattle,Active
+Jack Miller,36,Marketing,,Boston,Active
+Kate Johnson,31,Sales,66000,Miami,Active
+,,,,,,
+Leo Brown,39,Engineering,88000,Austin,Active
+Mary Taylor,43,Marketing,74000,San Francisco,Active
+Neil Anderson,30,Engineering,76000,New York,Active
+Olivia White,33,Sales,63000,Denver,Active
