@@ -27,6 +27,98 @@ python csv_summarizer.py test_data.csv --quality-report
 
 ---
 
+## ☁️ Connect to BigQuery (NYC Taxi Trips)
+
+1. **Install dependencies**
+   ```bash
+   pip install -r requirements.txt
+   ```
+2. **Enable BigQuery and create credentials**
+   - In Google Cloud Console enable the *BigQuery API* for your project.
+   - Create a service account with `BigQuery Data Viewer` **and** `BigQuery Job User` roles (jobs.create permission is required to run queries).
+   - Download the JSON key file or run `gcloud auth application-default login`.
+3. **Set credentials for the CLI session**
+   ```bash
+   # Option A: use environment variable
+   set GOOGLE_APPLICATION_CREDENTIALS=D:\keys\my-sa.json   # PowerShell
+   export GOOGLE_APPLICATION_CREDENTIALS=~/keys/my-sa.json # macOS/Linux
+
+   # Option B: pass the JSON path directly
+   python csv_summarizer.py --bigquery-credentials D:\keys\my-sa.json ...
+   ```
+4. **Query the NYC Taxi Trips public dataset**
+   ```bash
+   python csv_summarizer.py ^
+     --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 ^
+     --bigquery-where "pickup_datetime BETWEEN '2019-01-01' AND '2019-01-07'" ^
+     --bigquery-limit 5000 ^
+     --bigquery-location US ^
+     --quality-report --preview 5
+   ```
+
+   Tips:
+   - If you omit `--bigquery-limit`, the tool defaults to 10,000 rows to keep downloads manageable.
+   - Set `--bigquery-limit 0` to stream the entire table (be careful—NYC Taxi Trips has billions of rows).
+   - Use `--bigquery-project my-project` when your dataset lives outside the default credentials project.
+   - Set `--bigquery-location US` (or your dataset region) when accessing multi-region public data.
+   - Some yearly tables (like `tlc_yellow_trips_2019`) are fully populated, while newer tables may still be empty; switch tables or adjust the date range if you get "No data found."
+   - Combine with existing flags such as `--filter`, `--select`, and `--output cleaned.csv`.
+
+---
+
+## 🔟 Sample Commands
+
+1. `python csv_summarizer.py test_data.csv --preview 10`
+2. `python csv_summarizer.py test_data.csv --quality-report --export-json quality_report.json`
+3. `python csv_summarizer.py test_data.csv --remove-duplicates --output deduped.csv`
+4. `python csv_summarizer.py test_data.csv --filter Salary ">=" 90000 --select Name,Salary --preview 5`
+5. `python csv_summarizer.py test_data.csv --filter Department == Engineering --filter Status == Active --output active_engineers.csv`
+6. `python csv_summarizer.py test_data.csv --select Name,City --preview 3 --tail 3`
+7. `python csv_summarizer.py --bigquery-table bigquery-public-data.samples.shakespeare --bigquery-limit 20 --preview 5`
+8. `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-where "trip_distance > 5" --bigquery-limit 1000 --bigquery-location US --quality-report`
+9. `python csv_summarizer.py test_data.csv --remove-duplicates --filter Age > 30 --select Name,Age,Department --output filtered.csv --preview 5`
+10. `python csv_summarizer.py test_data.csv --filter City contains New --select Name,City --output ny_team.csv`
+
+---
+
+## ☁️ BigQuery Command Examples
+
+1. `python csv_summarizer.py --bigquery-table bigquery-public-data.samples.shakespeare --bigquery-limit 50 --preview 10`
+2. `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-where "trip_distance >= 3 AND fare_amount > 10" --bigquery-limit 2000 --bigquery-location US --quality-report`
+3. `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 10000 --remove-duplicates --filter payment_type == 1 --select vendor_id,trip_distance,total_amount --preview 5`
+4. `python csv_summarizer.py --bigquery-table my-project.custom_dataset.fact_table --bigquery-project my-project --bigquery-location EU --bigquery-credentials D:\keys\custom-sa.json --bigquery-where "event_date BETWEEN '2024-09-01' AND '2024-09-07'" --preview 5`
+5. `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_green_trips_2018 --bigquery-limit 5000 --filter trip_distance ">=" 2 --select pickup_datetime,dropoff_datetime,trip_distance --output green_sample.csv`
+
+---
+
+## 🚕 NYC Taxi BigQuery Usage Guide
+
+Use `--bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019` (or another year) with the standard CLI flags to perform every action the CSV workflow supports:
+
+| Feature | Example Command |
+|---------|-----------------|
+| Quality report | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 10000 --bigquery-location US --quality-report` |
+| JSON export of quality report | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 5000 --quality-report --export-json taxi_quality.json` |
+| Preview rows (head/tail) | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-where "pickup_datetime BETWEEN '2019-05-01' AND '2019-05-02'" --bigquery-limit 200 --preview 10 --tail 5` |
+| Remove duplicates | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 2000 --remove-duplicates --preview 5` |
+| Numeric filter | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 5000 --filter trip_distance ">=" 5 --preview 5` |
+| Text filter | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --filter payment_type == 1 --bigquery-limit 3000 --preview 5` |
+| Column selection | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 1000 --select vendor_id,passenger_count,trip_distance,total_amount --preview 5` |
+| Combined filter + select + dedupe + save | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 20000 --remove-duplicates --filter total_amount ">=" 30 --select pickup_datetime,dropoff_datetime,trip_distance,total_amount --output nyc_long_trips.csv --preview 10` |
+| Export filtered subset | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --filter trip_distance ">=" 2 --filter passenger_count ">=" 3 --bigquery-limit 15000 --output group_trips.csv` |
+| BigQuery + local filter chain | `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 8000 --filter vendor_id == 2 --select pickup_location_id,dropoff_location_id,total_amount --quality-report --preview 8` |
+
+Mix and match any other existing flags (`--delimiter`, `--tail`, `--export-json`, etc.)—they work the same whether the data comes from a CSV file or directly from BigQuery.
+
+Popular NYC Taxi filters:
+- `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 8000 --filter trip_distance ">=" 10 --preview 5`
+- `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 8000 --filter passenger_count ">=" 4 --preview 5`
+- `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 8000 --filter payment_type == 2 --select pickup_datetime,total_amount --preview 5`
+- `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 8000 --filter fare_amount ">=" 50 --select vendor_id,trip_distance,fare_amount --preview 5`
+- `python csv_summarizer.py --bigquery-table bigquery-public-data.new_york_taxi_trips.tlc_yellow_trips_2019 --bigquery-limit 8000 --filter trip_distance ">=" 2 --filter passenger_count "!=" 1 --filter payment_type == 1 --preview 10`
+
+---
+
 ## 📋 All Available Commands
 
 ### **Help & Version**

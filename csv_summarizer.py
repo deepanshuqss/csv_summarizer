@@ -6,9 +6,15 @@ Features: Data quality checks, duplicate filtering, value-based filtering, previ
 
 import sys
 import argparse
-from pathlib import Path
-from datetime import datetime
+from datetime import datetime, date
 import json
+
+try:
+    from google.cloud import bigquery
+    from google.oauth2 import service_account
+except ImportError:  # pragma: no cover - optional dependency
+    bigquery = None
+    service_account = None
 
 
 def read_csv_manual(file_path, delimiter=',', encoding='utf-8'):
@@ -32,11 +38,85 @@ def read_csv_manual(file_path, delimiter=',', encoding='utf-8'):
         
         return data
     except FileNotFoundError:
-        print(f"❌ Error: File '{file_path}' not found.")
+        print(f"ERROR: File '{file_path}' not found.")
         sys.exit(1)
     except Exception as e:
-        print(f"❌ Error reading file: {e}")
+        print(f"ERROR reading file: {e}")
         sys.exit(1)
+
+
+def load_bigquery_table(table_id, where=None, limit=None, project=None,
+                        credentials_path=None, location=None):
+    """
+    Load data from a BigQuery table.
+    Returns data as list of dicts compatible with CSV workflow.
+    """
+    if bigquery is None:
+        print("ERROR: google-cloud-bigquery is not installed. Run 'pip install google-cloud-bigquery'.")
+        sys.exit(1)
+
+    client_kwargs = {}
+
+    if credentials_path:
+        if service_account is None:
+            print("ERROR: google-auth is required for service account authentication. Run 'pip install google-auth'.")
+            sys.exit(1)
+        try:
+            creds = service_account.Credentials.from_service_account_file(credentials_path)
+        except Exception as exc:
+            print(f"ERROR: Failed to load credentials: {exc}")
+            sys.exit(1)
+        client_kwargs['credentials'] = creds
+        if not project:
+            project = creds.project_id
+
+    if project:
+        client_kwargs['project'] = project
+
+    try:
+        client = bigquery.Client(**client_kwargs)
+    except Exception as exc:
+        print(f"ERROR: Unable to initialize BigQuery client: {exc}")
+        sys.exit(1)
+
+    base_query = f"SELECT * FROM `{table_id}`"
+    if where:
+        base_query += f" WHERE {where}"
+    if limit:
+        base_query += f" LIMIT {limit}"
+
+    print(f"[BigQuery] Executing query: {base_query}")
+
+    try:
+        job = client.query(base_query, location=location)
+        result = job.result()
+    except Exception as exc:
+        print(f"[BigQuery] Query failed: {exc}")
+        sys.exit(1)
+
+    schema_fields = job.schema or result.schema
+    field_names = [field.name for field in schema_fields]
+    data = []
+
+    if result.total_rows is not None:
+        print(f"[BigQuery] Retrieved {result.total_rows} rows (before client-side limit).")
+
+    for row in result:
+        row_dict = {}
+        for name in field_names:
+            value = row[name]
+            if value is None:
+                row_dict[name] = ''
+            elif isinstance(value, (datetime, date)):
+                row_dict[name] = value.isoformat()
+            else:
+                row_dict[name] = str(value)
+        data.append(row_dict)
+
+    if not data and not limit:
+        print("⚠️ Query returned no rows. Consider updating --bigquery-where or --bigquery-limit.")
+
+    return data
 
 
 def comprehensive_data_quality_report(data):
@@ -160,41 +240,40 @@ def comprehensive_data_quality_report(data):
 def print_quality_report(quality_report):
     """Print formatted data quality report"""
     print(f"\n{'='*70}")
-    print(f"🔍 DATA QUALITY REPORT")
+    print("DATA QUALITY REPORT")
     print(f"{'='*70}\n")
     
-    print(f"📊 Overview:")
+    print("Overview:")
     print(f"   Total Rows: {quality_report['total_rows']}")
     print(f"   Total Columns: {quality_report['total_columns']}")
     print(f"   Duplicate Rows: {quality_report['duplicate_rows']}")
     print(f"   Empty Rows: {quality_report['empty_rows']}")
     
     # Missing data summary
-    print(f"\n📉 Missing Data Summary:")
+    print("\nMissing Data Summary:")
     print(f"   {'Column':<20} {'Missing Count':<15} {'Percentage':<15}")
     print(f"   {'-'*50}")
     for col, info in quality_report['missing_data_summary'].items():
         status = ""
         if info['missing_percentage'] > 50:
-            status = "🔴 HIGH"
+            status = "HIGH"
         elif info['missing_percentage'] > 20:
-            status = "🟡 MODERATE"
+            status = "MODERATE"
         elif info['missing_percentage'] > 0:
-            status = "🟢 LOW"
+            status = "LOW"
         else:
-            status = "✅ NONE"
+            status = "NONE"
         
         print(f"   {col:<20} {info['missing_count']:<15} {info['missing_percentage']:.1f}%  {status}")
     
     # Data types
-    print(f"\n📋 Data Types:")
+    print("\nData Types:")
     for col, dtype in quality_report['data_types'].items():
-        icon = "🔢" if dtype == "numeric" else "📝" if dtype == "text" else "⚠️"
-        print(f"   {icon} {col}: {dtype}")
+        print(f"   {col}: {dtype}")
     
     # Issues
     if quality_report['columns_with_issues']:
-        print(f"\n⚠️  Issues Found ({len(quality_report['columns_with_issues'])}):")
+        print(f"\nIssues Found ({len(quality_report['columns_with_issues'])}):")
         
         # Group by severity
         high = [i for i in quality_report['columns_with_issues'] if i['severity'] == 'high']
@@ -202,25 +281,25 @@ def print_quality_report(quality_report):
         low = [i for i in quality_report['columns_with_issues'] if i['severity'] == 'low']
         
         if high:
-            print(f"\n   🔴 HIGH SEVERITY:")
+            print("\n   HIGH SEVERITY:")
             for issue in high:
-                print(f"      • {issue['column']}: {issue['issue']}")
+                print(f"      - {issue['column']}: {issue['issue']}")
         
         if medium:
-            print(f"\n   🟡 MEDIUM SEVERITY:")
+            print("\n   MEDIUM SEVERITY:")
             for issue in medium:
-                print(f"      • {issue['column']}: {issue['issue']}")
+                print(f"      - {issue['column']}: {issue['issue']}")
         
         if low:
-            print(f"\n   🟢 LOW SEVERITY:")
+            print("\n   LOW SEVERITY:")
             for issue in low:
-                print(f"      • {issue['column']}: {issue['issue']}")
+                print(f"      - {issue['column']}: {issue['issue']}")
     else:
-        print(f"\n✅ No issues found! Data quality is good.")
+        print("\nNo issues found. Data quality is good.")
     
     # Recommendations
     if quality_report['recommendations']:
-        print(f"\n💡 Recommendations:")
+        print("\nRecommendations:")
         for idx, rec in enumerate(quality_report['recommendations'], 1):
             print(f"   {idx}. {rec}")
     
@@ -241,8 +320,8 @@ def remove_duplicates(data):
         else:
             duplicate_count += 1
     
-    print(f"✅ Removed {duplicate_count} duplicate rows")
-    print(f"📊 Remaining rows: {len(unique_data)}")
+    print(f"Removed {duplicate_count} duplicate rows")
+    print(f"Remaining rows: {len(unique_data)}")
     
     return unique_data
 
@@ -256,7 +335,7 @@ def filter_by_condition(data, column, operator, value):
         return []
     
     if column not in data[0].keys():
-        print(f"❌ Column '{column}' not found!")
+        print(f"ERROR: Column '{column}' not found!")
         return data
     
     filtered_data = []
@@ -321,12 +400,12 @@ def select_columns(data, columns):
     # Validate columns
     invalid_cols = [c for c in column_list if c not in available_cols]
     if invalid_cols:
-        print(f"⚠️  Invalid columns ignored: {', '.join(invalid_cols)}")
+        print(f"Warning: Invalid columns ignored: {', '.join(invalid_cols)}")
     
     valid_cols = [c for c in column_list if c in available_cols]
     
     if not valid_cols:
-        print(f"❌ No valid columns selected!")
+        print("ERROR: No valid columns selected!")
         return data
     
     return [{k: row[k] for k in valid_cols} for row in data]
@@ -335,11 +414,11 @@ def select_columns(data, columns):
 def preview_data(data, head=5, tail=0):
     """Display preview of data with better formatting"""
     if not data:
-        print("❌ No data to preview")
+        print("ERROR: No data to preview")
         return
     
     print(f"\n{'='*70}")
-    print(f"📋 DATA PREVIEW")
+    print("DATA PREVIEW")
     print(f"{'='*70}")
     
     headers = list(data[0].keys())
@@ -350,7 +429,7 @@ def preview_data(data, head=5, tail=0):
     print("-" * (sum(col_widths) + 3 * (len(headers) - 1)))
     
     # Print head rows
-    print(f"\n🔝 First {min(head, len(data))} rows:")
+    print(f"\nFirst {min(head, len(data))} rows:")
     for idx, row in enumerate(data[:head], 1):
         row_values = [str(row[h])[:w].ljust(w) for h, w in zip(headers, col_widths)]
         print(f"{idx:>3}. " + " | ".join(row_values))
@@ -358,7 +437,7 @@ def preview_data(data, head=5, tail=0):
     # Print tail rows
     if tail > 0 and len(data) > head:
         print(f"\n... ({len(data) - head - tail} rows omitted) ...")
-        print(f"\n🔚 Last {min(tail, len(data))} rows:")
+        print(f"\nLast {min(tail, len(data))} rows:")
         for idx, row in enumerate(data[-tail:], len(data) - tail + 1):
             row_values = [str(row[h])[:w].ljust(w) for h, w in zip(headers, col_widths)]
             print(f"{idx:>3}. " + " | ".join(row_values))
@@ -369,7 +448,7 @@ def preview_data(data, head=5, tail=0):
 def save_filtered_data(data, output_path, delimiter=','):
     """Save filtered data to a new CSV file"""
     if not data:
-        print("❌ No data to save")
+        print("ERROR: No data to save")
         return
     
     try:
@@ -383,16 +462,16 @@ def save_filtered_data(data, output_path, delimiter=','):
                 values = [str(row[h]) for h in headers]
                 f.write(delimiter.join(values) + '\n')
         
-        print(f"💾 Filtered data saved to: {output_path}")
-        print(f"📊 Total rows saved: {len(data)}")
+        print(f"Filtered data saved to: {output_path}")
+        print(f"Total rows saved: {len(data)}")
     except Exception as e:
-        print(f"❌ Error saving file: {e}")
+        print(f"ERROR saving file: {e}")
 
 
 def main():
     """Main entry point"""
     parser = argparse.ArgumentParser(
-        description='📊 CSV Summarizer - Data Quality & Advanced Filtering',
+        description='CSV Summarizer - Data Quality & Advanced Filtering',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -431,8 +510,20 @@ Operators: ==, !=, >, <, >=, <=, contains, startswith, endswith
         """
     )
     
-    parser.add_argument('file', type=str, help='Path to CSV file')
+    parser.add_argument('file', nargs='?', type=str, help='Path to CSV file')
     parser.add_argument('--delimiter', type=str, default=',', help='CSV delimiter (default: comma)')
+    parser.add_argument('--bigquery-table', type=str,
+                        help='Full BigQuery table ID (project.dataset.table)')
+    parser.add_argument('--bigquery-project', type=str,
+                        help='GCP project to use for BigQuery (defaults to credentials project)')
+    parser.add_argument('--bigquery-where', type=str,
+                        help='SQL WHERE clause without the keyword (e.g., trip_distance > 10)')
+    parser.add_argument('--bigquery-limit', type=int,
+                        help='Limit number of rows returned from BigQuery (set 0 for no limit)')
+    parser.add_argument('--bigquery-credentials', type=str,
+                        help='Path to service account JSON file for BigQuery access')
+    parser.add_argument('--bigquery-location', type=str,
+                        help='Location/region for the query job (e.g., US, EU)')
     
     # Data Quality
     parser.add_argument('--quality-report', action='store_true', help='Generate comprehensive data quality report')
@@ -456,15 +547,36 @@ Operators: ==, !=, >, <, >=, <=, contains, startswith, endswith
     
     args = parser.parse_args()
     
-    # Read data
-    print(f"\n📂 Reading file: {args.file}")
-    data = read_csv_manual(args.file, delimiter=args.delimiter)
+    if not args.file and not args.bigquery_table:
+        parser.error("Please provide a CSV file or specify --bigquery-table.")
+    
+    if args.bigquery_table:
+        limit_value = args.bigquery_limit
+        if limit_value is None:
+            limit_value = 10000
+            print("ℹ️ No --bigquery-limit provided; defaulting to 10000 rows. "
+                  "Set --bigquery-limit 0 to fetch all rows or another number to override.")
+        elif limit_value <= 0:
+            limit_value = None
+        data = load_bigquery_table(
+            table_id=args.bigquery_table,
+            where=args.bigquery_where,
+            limit=limit_value,
+            project=args.bigquery_project,
+            credentials_path=args.bigquery_credentials,
+            location=args.bigquery_location
+        )
+        data_source = f"BigQuery table {args.bigquery_table}"
+    else:
+        print(f"\n📂 Reading file: {args.file}")
+        data = read_csv_manual(args.file, delimiter=args.delimiter)
+        data_source = f"CSV file {args.file}"
     
     if not data:
-        print("❌ No data found in file")
+        print("ERROR: No data found in source")
         sys.exit(1)
     
-    print(f"✅ Loaded {len(data)} rows, {len(data[0].keys())} columns\n")
+    print(f"Loaded {len(data)} rows, {len(data[0].keys())} columns from {data_source}\n")
     
     # Generate quality report
     if args.quality_report:
@@ -475,7 +587,7 @@ Operators: ==, !=, >, <, >=, <=, contains, startswith, endswith
         if args.export_json:
             with open(args.export_json, 'w', encoding='utf-8') as f:
                 json.dump(quality_report, f, indent=2)
-            print(f"💾 Quality report saved to: {args.export_json}\n")
+            print(f"Quality report saved to: {args.export_json}\n")
     
     # Apply filters and transformations
     original_count = len(data)
@@ -490,14 +602,14 @@ Operators: ==, !=, >, <, >=, <=, contains, startswith, endswith
         column, operator, value = args.filter
         print(f"🔍 Applying filter: {column} {operator} {value}")
         data = filter_by_condition(data, column, operator, value)
-        print(f"✅ Filter applied: {len(data)}/{original_count} rows match\n")
+        print(f"Filter applied: {len(data)}/{original_count} rows match\n")
     
     # Select columns
     if args.select:
         columns = [c.strip() for c in args.select.split(',')]
-        print(f"📋 Selecting columns: {', '.join(columns)}")
+        print(f"Selecting columns: {', '.join(columns)}")
         data = select_columns(data, columns)
-        print(f"✅ Columns selected\n")
+        print("Columns selected\n")
     
     # Preview
     if args.preview > 0 or args.tail > 0:
@@ -509,7 +621,7 @@ Operators: ==, !=, >, <, >=, <=, contains, startswith, endswith
     
     # Final summary
     if args.filter or args.remove_duplicates or args.select:
-        print(f"\n📊 Summary:")
+        print("\nSummary:")
         print(f"   Original rows: {original_count}")
         print(f"   Final rows: {len(data)}")
         print(f"   Rows removed: {original_count - len(data)}")
